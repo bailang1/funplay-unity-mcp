@@ -94,7 +94,7 @@ namespace Funplay.Editor.Tools.Builtins
             [ToolParam("render_pixels (legacy default), image_pixels, or normalized", Required = false)] string coordinate_space = "render_pixels",
             [ToolParam("bottom_left (legacy default) or top_left", Required = false)] string origin = "bottom_left",
             [ToolParam("Screenshot capture ID; required for image_pixels. Rejects changed geometry/mode or captures older than 30 seconds.", Required = false)] string capture_id = null,
-            [ToolParam("auto (UI then physics), ui_eventsystem, direct_button, physics, new_input_system or legacy_polling. Explicit routes never silently fall back.", Required = false)] string input_route = "auto",
+            [ToolParam("auto (UI then OnMouseDown physics), auto_raycast (UI, else real pointer injection so Update-time Physics.Raycast/Input sees it), ui_eventsystem, direct_button, physics, new_input_system or legacy_polling. Explicit routes never silently fall back.", Required = false)] string input_route = "auto",
             [ToolParam("Allow auto route's direct-button/physics fallbacks; explicit routes remain strict", Required = false)] bool allow_fallback = true,
             [ToolParam("Actual PlayerLoop hold frames for new_input_system, 2..30", Required = false)] int hold_frames = 2,
             [ToolParam("Optional active verification scope to own the input job", Required = false)] string verification_id = null)
@@ -105,7 +105,7 @@ namespace Funplay.Editor.Tools.Builtins
             try
             {
                 input_route = (input_route ?? "auto").Trim().ToLowerInvariant();
-                if (!new[] { "auto", "ui_eventsystem", "direct_button", "physics", "new_input_system", "legacy_polling" }.Contains(input_route))
+                if (!new[] { "auto", "auto_raycast", "ui_eventsystem", "direct_button", "physics", "new_input_system", "legacy_polling" }.Contains(input_route))
                     return Response.Error("INVALID_INPUT_ROUTE");
                 var ownershipError = State.VerificationScope.ValidateOwner(verification_id);
                 if (ownershipError != null) return Response.Error(ownershipError);
@@ -127,6 +127,15 @@ namespace Funplay.Editor.Tools.Builtins
                 var viewportMessage = "Normalized full-render coordinates; camera rect is applied by physics dispatch.";
 
                 var attempts = new List<ClickOutcome>();
+
+                // auto_raycast：UI 优先；UI 没命中时**不做 OnMouseDown 派发**，改为注入真实指针
+                // （InputFrameJob 会让 Pointer.current 有位置与按键，游戏里 Update 中的
+                //  Physics.Raycast + Input 才能看到这次点击——比如"点选目标"那种自己读鼠标的流程）。
+                bool autoRaycast = input_route == "auto_raycast";
+                string requestedRoute = input_route;   // 回显用（auto_raycast 内部复用 auto 的 UI 流程）
+                if (autoRaycast)
+                    input_route = "auto";
+
                 if (input_route == "new_input_system")
                     return State.TaskStatusService.Attach("input", State.InputFrameJob.Start(uiPosition, inputButton.ToString().ToLowerInvariant(), geometry, hold_frames, verification_id));
                 VideoRecordingFunctions.RecordMarker("click", button + " click dispatched", uiPosition, geometry: geometry);
@@ -140,6 +149,14 @@ namespace Funplay.Editor.Tools.Builtins
 
                 // Match normal input precedence: UI gets first refusal. A raycast blocker
                 // prevents click-through even when it has no click handler.
+                if (winner == null && !uiOutcome.BlocksFurtherDispatch && autoRaycast)
+                {
+                    // UI 没命中 → 真实指针注入（不静默回退到 OnMouseDown，语义不同）
+                    return State.TaskStatusService.Attach("input",
+                        State.InputFrameJob.Start(uiPosition, inputButton.ToString().ToLowerInvariant(), geometry,
+                            hold_frames, verification_id));
+                }
+
                 if (winner == null && !uiOutcome.BlocksFurtherDispatch && (input_route == "physics" || input_route == "auto" && allow_fallback))
                 {
                     var physicsOutcome = PerformPhysicsClick(viewportPosition, attempts);
@@ -176,7 +193,7 @@ namespace Funplay.Editor.Tools.Builtins
                 var data = new
                 {
                     hit,
-                    input_route, dispatched = hit, natural_legacy_input = false, application_accepted = (bool?)null,
+                    input_route = requestedRoute, dispatched = hit, natural_legacy_input = false, application_accepted = (bool?)null,
                     geometry,
                     strategy = hit ? winner.Strategy : null,
                     target = BuildTargetPayload(hit ? winner.Target : null),
