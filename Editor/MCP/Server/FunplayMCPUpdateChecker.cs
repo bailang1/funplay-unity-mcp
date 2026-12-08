@@ -21,9 +21,12 @@ namespace Funplay.Editor.MCP.Server
         private const string PackageName = "com.gamebooom.unity.mcp";
         private const string PackageRoot = "Packages/com.gamebooom.unity.mcp";
         private const string DefaultAssetRoot = "Assets/unity-mcp";
-        private const string GitRepositoryUrl = "https://github.com/FunplayAI/funplay-unity-mcp.git";
+        // Version detection (is there a newer release?) still watches the upstream release feed.
         private const string LatestReleaseApiUrl = "https://api.github.com/repos/FunplayAI/funplay-unity-mcp/releases/latest";
         private const string DefaultReleasesUrl = "https://github.com/FunplayAI/funplay-unity-mcp/releases";
+        // But the update target points at our own fork: after merging upstream, Update pulls our branch head and never overwrites the fork.
+        private const string GitRepositoryUrl = "https://github.com/bailang1/funplay-unity-mcp.git";
+        private const string GitRepositoryRef = "project/battle-v2";
         private const string ScriptRootSuffix = "/Editor/MCP/Server/MCPServerService.cs";
         private const double AutoCheckIntervalHours = 6d;
         private const string PrefsPrefix = "Funplay.MCP.UpdateChecker";
@@ -328,7 +331,10 @@ namespace Funplay.Editor.MCP.Server
 
         private static void StartGitPackageUpdate(string latestVersion)
         {
-            var gitReference = $"{GitRepositoryUrl}#v{NormalizeVersion(latestVersion)}";
+            // Update target is our fork branch (no upstream tag), so Update always lands on our own merged code.
+            var gitReference = string.IsNullOrEmpty(GitRepositoryRef)
+                    ? GitRepositoryUrl
+                    : $"{GitRepositoryUrl}#{GitRepositoryRef}";
             SetUpdateProgress("Starting Unity Package Manager update...", 0.8f);
             UnityEditor.PackageManager.Client.Add(gitReference);
 
@@ -336,7 +342,7 @@ namespace Funplay.Editor.MCP.Server
             SetUpdateProgress("Unity Package Manager update started. Unity may recompile and reload.", 1f);
             EditorUtility.DisplayDialog(
                 "Funplay MCP",
-                $"Git update started.\n\nSource: {gitReference}\n\nUnity Package Manager will re-fetch the package. The editor may recompile and reload during the update.",
+                $"Git update started.\n\nDetected upstream version: {NormalizeVersion(latestVersion)}\nUpdate target: {gitReference}\n\nUnity Package Manager will re-fetch the package. The editor may recompile and reload during the update.",
                 "OK");
         }
 
@@ -793,7 +799,7 @@ namespace Funplay.Editor.MCP.Server
             switch (installContext.Mode)
             {
                 case InstallMode.GitPackage:
-                    return "A newer version is available.\nChoosing Update Now will re-pull the package from Git through Unity Package Manager.";
+                    return "A newer version is available.\nChoosing Update Now will re-pull the package from Git through Unity Package Manager (your fork branch, not the upstream tag).";
                 case InstallMode.UnityPackageImport:
                     return "A newer version is available.\nChoosing Update Now will download the latest unitypackage and import it automatically.";
                 case InstallMode.UnsupportedPackage:
